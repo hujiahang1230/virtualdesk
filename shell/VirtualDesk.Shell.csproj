@@ -30,8 +30,8 @@
     <Product>VirtualDesk</Product>
     <AssemblyTitle>VirtualDesk</AssemblyTitle>
     <Company>VirtualDesk</Company>
-    <Version>2.0.0</Version>
-    <FileVersion>2.0.0.0</FileVersion>
+    <Version>2.2.0</Version>
+    <FileVersion>2.2.0.0</FileVersion>
     <Copyright>VirtualDesk · 把平板变成电脑的第二块显示屏</Copyright>
 
     <!-- 自包含单文件:目标机器什么都不用装 -->

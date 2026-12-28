@@ -1,19 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    VirtualDesk · 单文件免安装版
+    VirtualDesk · PC 端(免安装版)
 
     设计目标:
-      - 一个 exe 走天下:不需要 Node、PostgreSQL、.NET 运行时
-      - 前端是静态导出的 HTML/JS,以 zip 形式嵌进程序集
-      - 信令数据存在 SQLite 里(只需要一张 key/value 表,PostgreSQL 太重)
-      - 界面由系统浏览器打开(内嵌内核拿不到 getDisplayMedia,无法采集屏幕)
+      - 一个 exe 走天下:不需要 .NET 运行时,不需要浏览器
+      - 捕获 Windows 桌面 → H.264 编码 → TCP 推给平板 App(ADB 隧道)
+      - 平板 App 的 APK 内嵌在 exe 里,首次运行自动安装
 
-    重要:这个工程**不能**放在项目根的 app/ 目录里。
-    Next 会优先把根 app/ 当作路由目录,导致 src/app 被完全忽略,
-    构建会退化成一个空的 pages router(只导出 /404)。所以这里用 shell/。
-
-    体积构成预期:自包含 .NET 运行时 + 前端 1MiB,压缩后约 20MiB。
+    目录叫 shell/,因为历史上有过 Next.js 前端(已删除)。名字保留不影响构建。
   -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -30,8 +25,8 @@
     <Product>VirtualDesk</Product>
     <AssemblyTitle>VirtualDesk</AssemblyTitle>
     <Company>VirtualDesk</Company>
-    <Version>2.2.0</Version>
-    <FileVersion>2.2.0.0</FileVersion>
+    <Version>2.3.0</Version>
+    <FileVersion>2.3.0.0</FileVersion>
     <Copyright>VirtualDesk · 把平板变成电脑的第二块显示屏</Copyright>
 
     <!-- 自包含单文件:目标机器什么都不用装 -->
@@ -48,8 +43,6 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationDefaultFont>Microsoft YaHei UI, 9pt</ApplicationDefaultFont>
 
-    <!-- 前端嵌入包由 shell/scripts/build-web.mjs 生成 -->
-    <WebBundlePath Condition="'$(WebBundlePath)' == ''">$(MSBuildProjectDirectory)\web.zip</WebBundlePath>
     <IconPath>$(MSBuildProjectDirectory)\assets\icon.ico</IconPath>
 
     <!-- 平板端 APK 由 tools/build-apk.mjs 生成;嵌入后 exe 能自己把 App 装到平板 -->
@@ -57,13 +50,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 只需要一个极小的嵌入式键值存储,不用完整数据库服务 -->
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <PackageReference Include="Vortice.DXGI" Version="3.8.3" />
-  </ItemGroup>
-
-  <ItemGroup Condition="Exists('$(WebBundlePath)')">
-    <EmbeddedResource Include="$(WebBundlePath)" LogicalName="VirtualDesk.Web.zip" />
   </ItemGroup>
 
   <!-- 平板 APK(约 17 KiB):嵌入后不必单独分发,exe 运行时释放到数据目录再 adb install -->

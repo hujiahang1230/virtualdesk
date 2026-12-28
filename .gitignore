@@ -2,8 +2,6 @@
 /node_modules
 /.next
 /out
-/build
-next-env.d.ts
 *.tsbuildinfo
 
 # 环境变量(不要提交真实连接串)
@@ -13,45 +11,36 @@ next-env.d.ts
 
 # 日志与系统文件
 *.log
-npm-debug.log*
 .DS_Store
 Thumbs.db
 
-# 本地开发验证用的一次性 PostgreSQL(不属于交付物)
-/.devdb
-
-# 免安装版打包产物与中间文件
-# web.zip / dist / bin / obj 都是可再生成的,不提交
+# 免安装版打包产物与中间文件(dist / bin / obj 可再生成,不提交)
 /shell/dist
 /shell/bin
 /shell/obj
-/shell/web.zip
 /shell/launcher/launcher.exe
 
 # 构建校验与调试时产生的临时文件
-/windows-roots.pem
 /.windows-roots.pem
 /.dsh-verify
 /.dsh-e2e-scratch
 /.probe-*
-/shell/.plain
-/shell/.plain-data
-/shell/.e2e.mjs
-/shell/.extract
-/shell/.probe-data
+/.release
+/.captest
 /shell/自检报告.txt
-/shell/二维码调试.txt
+/shell/诊断报告.txt
 /shell/启动器日志.txt
 
-# 运行期数据目录(绿色版会在这里生成 SQLite 与日志)
-/第二块屏-数据
+# 运行期数据目录(绿色版会在这里生成日志等)
 /VirtualDesk-data
+/shell/dist/virtualdesk-data
 
 # 显示器枚举调试残留
 /.disptest
 
+# 内置 FFmpeg 组件(可选,体积大,用 tools/fetch-ffmpeg.mjs 重新下载)
+/shell/vendor/
 
 # Android 构建工具链与产物(体积大,可用 tools/fetch-android-toolchain.mjs 重新下载)
 /.android-build
 /tools/apk
-

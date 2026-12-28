@@ -18,7 +18,6 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
@@ -38,19 +37,17 @@ import java.nio.ByteBuffer;
  * 为什么不用浏览器:浏览器无法在无交互的情况下自动全屏播放一个裸编码流,
  * 且每次都要开页面、点播放。这里装一次,PC 端一启动就自动出画面。
  *
- * 协议(见 PC 端 shell/Streamer.cs):
- *   "VDS1"            4 字节魔数
+ * 协议 VDS2(见 PC 端 shell/AppStreamServer.cs):
+ *   "VDS2"            4 字节魔数
  *   width  (int32 LE) 4 字节
  *   height (int32 LE) 4 字节
- *   之后为连续的 Annex-B H.264(AUD 已插入,便于按访问单元切分)
+ *   之后每帧:length(int32 LE) 4 字节 + 一个完整的 Annex-B 访问单元(以 AUD 开头)
+ *   带长度前缀后收满即解,不需要等下一帧的 AUD 才知道上一帧结束。
  */
 public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private static final String TAG = "VirtualDesk";
     private static final int DEFAULT_PORT = 5000;
-    /** 单调递增的呈现时间戳步长;解码器只用它做排序,不等于真实帧率 */
-    private static final long FRAME_DURATION_US = 33_333L;
-
     /** Annex-B 起始码。拼访问单元与 csd 时必须带上 */
     private static final byte[] START_CODE = { 0, 0, 0, 1 };
 
@@ -291,7 +288,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     /**
      * 从一个访问单元里提取 SPS(type 7)与 PPS(type 8)。
      *
-     * 返回值不含起始码 —— createDecoder 会自己补,和原来 AnnexBReader 的行为保持一致。
+     * 返回值不含起始码 —— createDecoder 会自己补上。
      */
     private static byte[][] extractParamSets(byte[] au) {
         byte[] sps = null;
@@ -363,7 +360,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 // 0 = 实时优先级
                 format.setInteger(MediaFormat.KEY_PRIORITY, 0);
                 // 告诉解码器预期帧率,避免它按"最坏情况"预留过多缓冲
-                format.setInteger(MediaFormat.KEY_OPERATING_RATE, 60);
+                // 用 PC 端传进来的期望帧率(之前硬编码 60,和 120fps 推流自相矛盾)
+                format.setInteger(MediaFormat.KEY_OPERATING_RATE, requestedFps);
                 if (android.os.Build.VERSION.SDK_INT >= 30) {
                     format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
                 }
@@ -651,82 +649,4 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         super.onDestroy();
     }
 
-    /**
-     * 从 Annex-B 字节流里逐个取出 NAL(不含起始码)。
-     *
-     * 输入会被 TCP 任意切分,所以必须按字节状态机推进,不能假设一次 read 就是一个 NAL。
-     *
-     * 这里把"刚消费掉一个起始码"记在实例字段 haveStart 上 —— 否则每次调用都从
-     * 「寻找起始码」开始,上一个 NAL 之后、下一个起始码之前的数据会被整段丢掉
-     * (这个 bug 我写第一版时踩过:表现为只解出零星几帧)。
-     */
-    private static final class AnnexBReader {
-        private final InputStream in;
-        private boolean haveStart = false;
-        private int previous2 = -1;
-        private int previous1 = -1;
-
-        AnnexBReader(InputStream in) {
-            this.in = in;
-        }
-
-        byte[] nextNal() throws IOException {
-            ByteArrayOutputStream collect = new ByteArrayOutputStream(16 * 1024);
-            boolean collecting = haveStart;
-            haveStart = false;
-            if (collecting) {
-                previous2 = -1;
-                previous1 = -1;
-            }
-
-            while (true) {
-                int b = in.read();
-                if (b < 0) return collecting ? trim(collect) : null;
-
-                boolean startCode = (previous2 == 0 && previous1 == 0 && b == 1);
-
-                if (startCode) {
-                    if (collecting) {
-                        byte[] nal = trim(collect);
-                        // 当前位置已经越过新起始码,下次直接从收集状态开始
-                        haveStart = true;
-                        previous2 = -1;
-                        previous1 = -1;
-                        if (nal != null) return nal;
-                        collect = new ByteArrayOutputStream(16 * 1024);
-                        continue;
-                    }
-                    collecting = true;
-                    previous2 = -1;
-                    previous1 = -1;
-                    continue;
-                }
-
-                if (collecting) collect.write(b);
-                previous2 = previous1;
-                previous1 = b;
-            }
-        }
-
-        /**
-         * 去掉尾部属于下一个起始码的 00。
-         *
-         * 只去掉最多 3 个:起始码是 00 00 01 或 00 00 00 01,所以最多 3 个前导 0。
-         * 第一版是"去掉所有尾部 0",理论上会误伤以 0x00 结尾的 NAL(H.264 的
-         * rbsp_trailing_bits 保证实际不会,但没必要冒这个险)。
-         */
-        private static byte[] trim(ByteArrayOutputStream collect) {
-            byte[] data = collect.toByteArray();
-            int length = data.length;
-            int removed = 0;
-            while (length > 0 && data[length - 1] == 0 && removed < 3) {
-                length -= 1;
-                removed += 1;
-            }
-            if (length == 0) return null;
-            byte[] nal = new byte[length];
-            System.arraycopy(data, 0, nal, 0, length);
-            return nal;
-        }
-    }
 }

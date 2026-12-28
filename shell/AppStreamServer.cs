@@ -57,7 +57,14 @@ internal sealed class AppStreamServer : IDisposable
     /// <summary>DXGI 输出序号;null 表示回退到 gdigrab</summary>
     private readonly int? _dxgiIndex;
 
-    public AppStreamServer(int port, int fps, string bitrate)
+    /// <summary>当前是否在推主屏(镜像模式:没有虚拟显示器时的降级方案)</summary>
+    public bool IsMirror { get; }
+
+    /// <summary>被采集的显示器描述(控制面板显示用)</summary>
+    public string DisplayText =>
+        $"{_display.Width}×{_display.Height} {(IsMirror ? "主屏(镜像)" : "扩展屏")}";
+
+    public AppStreamServer(int port, int fps, string bitrate, bool forceMirror = false)
     {
         _port = port;
         _fps = fps;
@@ -67,9 +74,16 @@ internal sealed class AppStreamServer : IDisposable
             ?? throw new InvalidOperationException(
                 "找不到 ffmpeg.exe。请把它放到程序目录,或设置环境变量 VD_FFMPEG 指向它。");
 
-        _display = PickDisplay()
-            ?? throw new InvalidOperationException(
-                "没有找到可用的虚拟显示器。请先启用虚拟显示驱动(见 README)。");
+        // 先找虚拟屏(扩展模式);没有就退回主屏(镜像模式)。
+        // 之前这里直接抛"没有虚拟显示器" —— 对第一次使用、还没装驱动的用户是死路。
+        var picked = PickDisplay(forceMirror)
+            ?? throw new InvalidOperationException("没有找到任何显示器(连主屏都枚举不到)");
+        _display = picked;
+        IsMirror = _display.IsPrimary;
+        if (IsMirror)
+        {
+            Log.Warn($"没有可用的虚拟显示器,改用镜像主屏模式({_display.Width}×{_display.Height})");
+        }
 
         // 优先用 DXGI 桌面复制(ddagrab):实测同样 60fps 时 CPU 比 gdigrab 低约三分之一,
         // 而且没有 GDI 那条约 70fps 的硬上限。VD_CAPTURE=gdi 可强制回退,便于对比排查。
@@ -81,11 +95,17 @@ internal sealed class AppStreamServer : IDisposable
         _encoder = PickEncoder(_ffmpeg);
     }
 
-    private static DisplayInfo.Display? PickDisplay()
+    private static DisplayInfo.Display? PickDisplay(bool forceMirror)
     {
         var displays = DisplayInfo.Enumerate();
+        if (displays.Count == 0) return null;
+
+        if (forceMirror)
+            return displays.FirstOrDefault((d) => d.IsPrimary) ?? displays[0];
+
         return displays.FirstOrDefault((d) => !d.IsPrimary && d.IsLikelyVirtual)
-               ?? displays.FirstOrDefault((d) => !d.IsPrimary);
+               ?? displays.FirstOrDefault((d) => !d.IsPrimary)
+               ?? displays.FirstOrDefault((d) => d.IsPrimary);
     }
 
     private static string PickEncoder(string ffmpeg)
@@ -99,6 +119,18 @@ internal sealed class AppStreamServer : IDisposable
             }
         }
         throw new InvalidOperationException("没有可用的 H.264 编码器");
+    }
+
+    /// <summary>诊断用:逐个探测候选编码器,返回是否可用与错误信息</summary>
+    public static List<(string Name, bool Ok, string Error)> ProbeEncoders(string ffmpeg, int fps = 120)
+    {
+        var results = new List<(string, bool, string)>();
+        foreach (var encoder in new[] { "h264_nvenc", "h264_mf", "libx264" })
+        {
+            var error = ProbeEncoder(ffmpeg, encoder, EncoderArgs(encoder, fps));
+            results.Add((encoder, error is null, error ?? ""));
+        }
+        return results;
     }
 
     /// <summary>
@@ -130,10 +162,22 @@ internal sealed class AppStreamServer : IDisposable
             ];
         }
 
-        // nvenc / x264 走通用参数
+        // h264_nvenc 的 -tune 只认 hq/ll/ull 等,不认 x264 的 zerolatency
+        if (encoder == "h264_nvenc")
+        {
+            return
+            [
+                "-preset", "p1",
+                "-tune", "ll",
+                "-bf", "0",
+                "-g", (fps * 2).ToString(),
+            ];
+        }
+
+        // libx264
         return
         [
-            "-preset", encoder == "h264_nvenc" ? "p1" : "ultrafast",
+            "-preset", "ultrafast",
             "-tune", "zerolatency",
             "-bf", "0",
             "-g", (fps * 2).ToString(),
@@ -141,6 +185,9 @@ internal sealed class AppStreamServer : IDisposable
     }
 
     private static bool CanEncode(string ffmpeg, string encoder, List<string> encoderArgs)
+        => ProbeEncoder(ffmpeg, encoder, encoderArgs) is null;
+
+    private static string? ProbeEncoder(string ffmpeg, string encoder, List<string> encoderArgs)
     {
         try
         {
@@ -163,16 +210,16 @@ internal sealed class AppStreamServer : IDisposable
             foreach (var argument in probeArgs) startInfo.ArgumentList.Add(argument);
 
             using var probe = Process.Start(startInfo);
-            if (probe is null) return false;
+            if (probe is null) return "无法启动 ffmpeg";
             var error = probe.StandardError.ReadToEnd();
             probe.WaitForExit(15_000);
-            if (probe.ExitCode == 0) return true;
+            if (probe.ExitCode == 0) return null;
             Log.Warn($"  {encoder} 不可用:{error.Trim().Split('\n').FirstOrDefault()}");
-            return false;
+            return error.Trim().Split('\n').FirstOrDefault() ?? "未知错误";
         }
         catch
         {
-            return false;
+            return "探测异常";
         }
     }
 
@@ -283,7 +330,7 @@ internal sealed class AppStreamServer : IDisposable
         // 才知道上一帧结束 —— 等于硬生生多等一整帧(60fps 下 16.7ms)。
         // 实测 App 内部「到达→上屏」约 28ms,其中 16.7ms 就是这个等待。
         // 改成长度前缀后,App 收满 N 字节立刻解码,不需要前瞻。
-        var pending = new List<byte>(256 * 1024);
+        var pending = new AccessUnitBuffer(256 * 1024);
 
         try
         {
@@ -293,10 +340,10 @@ internal sealed class AppStreamServer : IDisposable
                 if (read <= 0) break;
                 totalBytes += read;
 
-                for (var i = 0; i < read; i += 1) pending.Add(buffer[i]);
+                pending.Append(buffer.AsSpan(0, read));
 
-                // 把 pending 里已经完整的访问单元逐个切出来发走
-                while (TryTakeAccessUnit(pending, out var accessUnit))
+                // 把已经完整的访问单元逐个切出来发走
+                while (pending.TryTake(out var accessUnit))
                 {
                     var length = new byte[4];
                     BitConverter.GetBytes(accessUnit.Length).CopyTo(length, 0);
@@ -334,40 +381,6 @@ internal sealed class AppStreamServer : IDisposable
             _clientConnected = false;
             StopFfmpeg();
         }
-    }
-
-    /// <summary>
-    /// 从 pending 里切出一个完整的访问单元(以 AUD 为界)。
-    ///
-    /// 约定:每个访问单元以 AUD(NAL type 9)开头。找到**下一个** AUD 的起始码时,
-    /// 它之前的部分就是一个完整单元。找到就移除并返回 true;否则原样保留。
-    ///
-    /// 起始码可能是 3 字节(00 00 01)或 4 字节(00 00 00 01),后者要多吃掉一个 0,
-    /// 否则切出来的单元会丢掉起始码的第一个字节,App 端解码会失败。
-    /// </summary>
-    private static bool TryTakeAccessUnit(List<byte> pending, out byte[] accessUnit)
-    {
-        accessUnit = [];
-
-        // 从 4 开始找:跳过开头那个 AUD 自身的起始码,避免刚放进来的第一帧就被切掉
-        for (var i = 4; i + 3 < pending.Count; i += 1)
-        {
-            if (pending[i] != 0 || pending[i + 1] != 0 || pending[i + 2] != 1) continue;
-            if ((pending[i + 3] & 0x1F) != 9) continue;
-
-            // 4 字节起始码:前一个字节也是 0,归入新单元
-            var boundary = i;
-            if (boundary > 0 && pending[boundary - 1] == 0) boundary -= 1;
-
-            if (boundary < 4) continue; // 太短,继续找
-
-            accessUnit = new byte[boundary];
-            pending.CopyTo(0, accessUnit, 0, boundary);
-            pending.RemoveRange(0, boundary);
-            return true;
-        }
-
-        return false;
     }
 
     private static byte[] BuildHeader(int width, int height)

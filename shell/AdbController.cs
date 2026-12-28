@@ -88,11 +88,36 @@ internal static class Adb
             using var process = Process.Start(startInfo);
             if (process is null) return null;
 
-            var output = process.StandardOutput.ReadToEnd();
-            var error = process.StandardError.ReadToEnd();
-            process.WaitForExit(timeoutMs);
+            // 用异步逐行读取,而不是 ReadToEnd 等管道 EOF:
+            // adb 首次运行会 fork 一个 adb server 后台进程,它可能继承 stdio 句柄导致
+            // "读到结尾"永远等不到(之前诊断输出管道就因此挂住)。
+            var output = new System.Text.StringBuilder();
+            var error = new System.Text.StringBuilder();
+            var gate = new object();
+            process.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is not null) lock (gate) output.AppendLine(e.Data);
+            };
+            process.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is not null) lock (gate) error.AppendLine(e.Data);
+            };
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
 
-            var combined = (output + "\n" + error).Trim();
+            var exited = process.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                Log.Warn($"adb {string.Join(' ', arguments)} 超时({timeoutMs}ms)");
+                try { process.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                return null;
+            }
+
+            // 给异步回调一点时间把已到达的输出行收完
+            Thread.Sleep(120);
+
+            string combined;
+            lock (gate) combined = (output + "\n" + error).ToString().Trim();
             if (process.ExitCode != 0)
             {
                 Log.Warn($"adb {string.Join(' ', arguments)} → 退出码 {process.ExitCode}:{combined}");
@@ -104,6 +129,33 @@ internal static class Adb
             Log.Error("执行 adb 失败:" + ex.Message);
             return null;
         }
+    }
+    /// <summary>adb 版本描述(用于诊断报告);读不到返回 null</summary>
+    public static string? Version(string adb)
+    {
+        var output = Run(adb, ["version"]);
+        if (output is null) return null;
+        var line = output.Split('\n')
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.StartsWith("Android Debug Bridge", StringComparison.OrdinalIgnoreCase));
+        return line ?? output.Split('\n').FirstOrDefault()?.Trim();
+    }
+
+    /// <summary>解析 adb devices 的输出,返回 (serial, state) 列表;state 可能是 device / unauthorized / offline 等</summary>
+    public static List<(string Serial, string State)> ListDevices(string adb)
+    {
+        var result = new List<(string, string)>();
+        var output = Run(adb, ["devices"]);
+        if (output is null) return result;
+
+        foreach (var raw in output.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith("List of devices", StringComparison.OrdinalIgnoreCase)) continue;
+            var parts = line.Split(['\t', ' '], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2) result.Add((parts[0], parts[1]));
+        }
+        return result;
     }
 
     /// <summary>

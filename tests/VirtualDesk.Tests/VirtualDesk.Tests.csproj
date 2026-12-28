@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    纯 .NET 单元测试(不依赖 NuGet 测试框架,直接 `dotnet run`)。
+    只链接不依赖 Windows API 的产品源文件,这样在任意机器 / CI 上都能跑。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>VirtualDesk.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\shell\AccessUnitBuffer.cs" Link="AccessUnitBuffer.cs" />
+  </ItemGroup>
+
+</Project>

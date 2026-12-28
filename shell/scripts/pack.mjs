@@ -10,14 +10,15 @@
  *   也就是一个原生启动器(先设 DOTNET_BUNDLE_EXTRACT_BASE_DIR,再拉起内部 exe)。
  *
  * 流程:
- *   1. 生成前端嵌入包 shell/web.zip
+ *   1. 构建/复用平板 APK(内嵌进 exe)
  *   2. dotnet publish 自包含单文件 → virtualdesk-core.exe
  *   3. 编译原生启动器(MinGW g++)→ virtualdesk.exe
- *   4. 校验产物:只有这两个文件,体积在预期范围内
+ *   4. 生成启动脚本 / 快捷方式 / 一键诊断脚本;可选带上内置 FFmpeg(LGPL)组件
+ *   5. 校验产物
  *
  * 用法:
  *   node shell/scripts/pack.mjs            # 完整流程
- *   node shell/scripts/pack.mjs --no-web   # 跳过前端重建(前端没改时省时间)
+ *   (旧参数 --no-web 仍被接受但不再有任何作用;Web 版已删除)
  */
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -29,9 +30,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const shellDir = resolve(here, '..');
 const projectRoot = resolve(shellDir, '..');
 const distDir = join(shellDir, 'dist');
-const zipPath = join(shellDir, 'web.zip');
 const launcherDir = join(shellDir, 'launcher');
-const skipWeb = process.argv.includes('--no-web');
 
 const CORE_NAME = 'virtualdesk-core.exe';
 const ENTRY_NAME = 'virtualdesk.exe';
@@ -63,17 +62,6 @@ function findGxx() {
   if (probe.status === 0) return 'g++';
   throw new Error('找不到可用的 g++。请设置 VD_GXX 指向 MinGW 的 g++.exe。');
 }
-
-// 1) 前端嵌入包
-if (skipWeb) {
-  if (!existsSync(zipPath)) throw new Error('没有现成的 web.zip,不能跳过前端构建');
-  console.log('[pack] 跳过前端构建,复用 ' + zipPath);
-} else {
-  console.log('[pack] 构建前端嵌入包…');
-  run('node', [join(shellDir, 'scripts', 'build-web.mjs')], { cwd: projectRoot });
-}
-if (!existsSync(zipPath)) throw new Error('缺少 web.zip:' + zipPath);
-console.log(`[pack] 嵌入包 ${mb(statSync(zipPath).size)}`);
 
 // 1.5) 平板端 APK(嵌入进 exe,让程序能自己把 App 装到平板上)
 //
@@ -196,6 +184,32 @@ writeFileSync(
 );
 console.log(`[pack] 启动脚本 ${BAT_NAME}`);
 
+// 5.5) 一键诊断脚本
+//
+// 双击运行 builtin 诊断(检查 ADB / FFmpeg / 虚拟显示驱动 / GPU 编码器 / USB 授权),
+// 然后用记事本打开生成的报告。--no-ui 让它不弹阻塞式的消息框。
+// 脚本内容只用 ASCII 文件名,避免 cmd 代码页问题。
+const DIAG_NAME = '诊断.bat';
+writeFileSync(
+  join(distDir, DIAG_NAME),
+  [
+    '@echo off',
+    'rem One-click diagnostics for VirtualDesk.',
+    'rem Checks ADB, FFmpeg, virtual display driver, GPU encoder and USB authorization.',
+    'cd /d "%~dp0"',
+    '"%~dp0' + ENTRY_NAME + '" --diagnose --no-ui',
+    'if exist "%~dp0diagnose-report.txt" (',
+    '  start "" notepad "%~dp0diagnose-report.txt"',
+    ') else (',
+    '  echo Diagnostic report was not written. Run virtualdesk.exe --diagnose manually.',
+    '  pause',
+    ')',
+    '',
+  ].join('\r\n'),
+  'utf8',
+);
+console.log(`[pack] 诊断脚本 ${DIAG_NAME}`);
+
 // 6) 生成带图标的快捷方式(指向 bat,而不是 exe)
 //
 // 目的:给一个"看起来像应用"的入口。快捷方式的目标是 .bat,外壳启动的是 cmd,
@@ -231,6 +245,52 @@ try {
   console.warn('[pack] ⚠ 快捷方式生成出错:' + error.message);
 }
 
+// 6.5) 可选内置 FFmpeg(LGPL 构建) + 许可证文件
+//
+// 有 shell/vendor/ffmpeg/ffmpeg.exe 就一起放进 dist\ffmpeg\。
+// 这样用户无需自己配 PATH。许可证文本与来源说明随包带上,满足 LGPL 的告知义务。
+const vendorFfmpeg = join(shellDir, 'vendor', 'ffmpeg');
+if (existsSync(join(vendorFfmpeg, 'ffmpeg.exe'))) {
+  const ffmpegDist = join(distDir, 'ffmpeg');
+  mkdirSync(ffmpegDist, { recursive: true });
+  let count = 0;
+  for (const entry of readdirSync(vendorFfmpeg, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const lower = entry.name.toLowerCase();
+    if (lower === 'ffmpeg.exe' || lower.endsWith('.dll') ||
+        lower.startsWith('license') || lower.startsWith('copying') || lower === 'readme.txt') {
+      copyFileSync(join(vendorFfmpeg, entry.name), join(ffmpegDist, entry.name));
+      count += 1;
+    }
+  }
+  console.log(`[pack] 内置 FFmpeg(LGPL)组件:${count} 个文件,${mb(statSync(join(ffmpegDist, 'ffmpeg.exe')).size)}`);
+} else {
+  console.log('[pack] 未内置 FFmpeg(可选组件)。要内置请先运行: node tools/fetch-ffmpeg.mjs');
+}
+
+for (const doc of ['LICENSE', 'THIRD-PARTY-NOTICES.md']) {
+  const source = join(projectRoot, doc);
+  if (existsSync(source)) copyFileSync(source, join(distDir, doc));
+}
+
+// 6.6) 内置 adb(来自 Android 工具链的 platform-tools)
+//
+// 没有它,没装过 Android SDK 的用户第一步就会报「找不到 adb.exe」。
+// 只带运行所需的 3 个文件 + NOTICE.txt,约 6 MB。
+const adbSource = join(projectRoot, '.android-build', 'sdk', 'platform-tools');
+if (existsSync(join(adbSource, 'adb.exe'))) {
+  const adbDist = join(distDir, 'platform-tools');
+  mkdirSync(adbDist, { recursive: true });
+  let n = 0;
+  for (const name of ['adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll', 'NOTICE.txt']) {
+    const from = join(adbSource, name);
+    if (existsSync(from)) { copyFileSync(from, join(adbDist, name)); n += 1; }
+  }
+  console.log(`[pack] 内置 adb(platform-tools):${n} 个文件`);
+} else {
+  console.log('[pack] 未找到 platform-tools/adb.exe,发布包将不含 adb(需用户自备或装 Android SDK)');
+}
+
 // 4) 校验
 const files = readdirSync(distDir, { withFileTypes: true }).filter((e) => e.isFile());
 const names = files.map((f) => f.name).sort();
@@ -239,7 +299,7 @@ for (const name of names) {
   console.log(`  ${name}  ${mb(statSync(join(distDir, name)).size)}`);
 }
 
-const expected = [CORE_NAME, ENTRY_NAME, BAT_NAME, LNK_NAME].sort();
+const expected = [CORE_NAME, ENTRY_NAME, BAT_NAME, LNK_NAME, DIAG_NAME, 'LICENSE', 'THIRD-PARTY-NOTICES.md'].sort();
 const unexpected = names.filter((n) => !expected.includes(n));
 if (unexpected.length > 0) {
   console.warn('[pack] ⚠ 出现了预期之外的文件: ' + unexpected.join(', '));
@@ -248,7 +308,7 @@ if (unexpected.length > 0) {
 const total = files.reduce((sum, f) => sum + statSync(join(distDir, f.name)).size, 0);
 console.log(`\n[pack] 合计 ${mb(total)}`);
 
-if (total > 140 * 1024 * 1024) {
+if (total > 700 * 1024 * 1024) {
   throw new Error(`产物体积异常(${mb(total)}),请检查单文件与压缩配置。`);
 }
 if (total < 5 * 1024 * 1024) {

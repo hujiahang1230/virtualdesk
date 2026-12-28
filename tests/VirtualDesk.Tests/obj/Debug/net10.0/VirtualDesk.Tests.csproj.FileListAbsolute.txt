@@ -1,0 +1,17 @@
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\bin\Debug\net10.0\VirtualDesk.Tests.exe
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\bin\Debug\net10.0\VirtualDesk.Tests.deps.json
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\bin\Debug\net10.0\VirtualDesk.Tests.runtimeconfig.json
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\bin\Debug\net10.0\VirtualDesk.Tests.runtimeconfig.dev.json
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\bin\Debug\net10.0\VirtualDesk.Tests.dll
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\bin\Debug\net10.0\VirtualDesk.Tests.pdb
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualDesk.Tests.GeneratedMSBuildEditorConfig.editorconfig
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualDesk.Tests.AssemblyInfoInputs.cache
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualDesk.Tests.AssemblyInfo.cs
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualDesk.Tests.csproj.CoreCompileInputs.cache
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualDesk.Tests.sourcelink.json
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualDesk.Tests.dll
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\refint\VirtualDesk.Tests.dll
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualDesk.Tests.pdb
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualDesk.Tests.genruntimeconfig.cache
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\ref\VirtualDesk.Tests.dll
+E:\AAA_CODE\VirtualDesk\virtualdesk\tests\VirtualDesk.Tests\obj\Debug\net10.0\VirtualD.ABFE6F50.Up2Date

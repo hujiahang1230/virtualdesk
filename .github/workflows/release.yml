@@ -1,0 +1,119 @@
+name: release
+
+# 打 v* 标签 → 在 Windows runner 上从头构建(APK + 自包含单文件 exe + 内置 LGPL FFmpeg)
+# 并创建 GitHub Release 上传 zip 与 APK。
+# 也可以手动 workflow_dispatch 只构建并上传 artifact,用来验证构建流程。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Show tool versions
+        run: |
+          node --version
+          dotnet --version
+          java -version
+
+      - name: Ensure C++ compiler (MinGW g++ for the native launcher)
+        shell: pwsh
+        run: |
+          $g = Get-Command g++ -ErrorAction SilentlyContinue
+          if ($g) {
+            Write-Host "found g++: $($g.Source)"
+            "VD_GXX=$($g.Source)" | Out-File -Append -Path $env:GITHUB_ENV -Encoding utf8
+          } else {
+            choco install mingw --no-progress -y
+            $hit = @('C:\ProgramData\mingw64\bin\g++.exe','C:\mingw64\bin\g++.exe','C:\Program Files\mingw64\bin\g++.exe') |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $hit) { throw 'g++ not found after choco install' }
+            Write-Host "installed g++: $hit"
+            "VD_GXX=$hit" | Out-File -Append -Path $env:GITHUB_ENV -Encoding utf8
+          }
+
+      - name: Fetch Android build toolchain (aapt2 / d8 / platform-tools)
+        run: node --use-system-ca tools/fetch-android-toolchain.mjs
+
+      - name: Fetch bundled LGPL FFmpeg component
+        run: node tools/fetch-ffmpeg.mjs
+
+      - name: Unit tests (AccessUnitBuffer)
+        run: dotnet run --project tests/VirtualDesk.Tests/VirtualDesk.Tests.csproj
+
+      - name: Build APK + exe + launcher
+        env:
+          VD_JAVA_HOME: ${{ env.JAVA_HOME }}
+          VD_SKIP_SIGN: '1'
+        run: node shell/scripts/pack.mjs
+
+      - name: Assemble release zip
+        id: pack
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($env:GITHUB_REF_TYPE -ne 'tag') { $tag = "build-$($env:GITHUB_RUN_NUMBER)" }
+          $zip = "VirtualDesk-$tag-win-x64.zip"
+          $apkOut = "VirtualDesk-Viewer-$tag.apk"
+          $stage = "stage/VirtualDesk"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "shell/dist/*" $stage -Recurse -Force
+          # .lnk 里是构建机的绝对路径,对下载者无效 -> 不放进去;用 启动 VirtualDesk.bat
+          Remove-Item "$stage/VirtualDesk.lnk" -ErrorAction SilentlyContinue
+          Remove-Item "$stage/*报告.txt","$stage/*日志.txt" -ErrorAction SilentlyContinue
+          $zipFull = Join-Path $PWD $zip
+          # 用 PowerShell 7 内置的 Compress-Archive(不依赖 7z);中文文件名以 UTF-8 写入
+          Compress-Archive -Path "stage/VirtualDesk" -DestinationPath $zipFull -CompressionLevel Optimal
+          Copy-Item "tools/apk/virtualdesk-viewer.apk" $apkOut -Force
+          Write-Host "zip: $([math]::Round((Get-Item $zip).Length/1MB,1)) MiB"
+          Write-Host "apk: $([math]::Round((Get-Item $apkOut).Length/1KB,1)) KiB"
+          Get-FileHash $zip -Algorithm SHA256 | ForEach-Object { "zip sha256: $($_.Hash.ToLower())" }
+          Get-FileHash $apkOut -Algorithm SHA256 | ForEach-Object { "apk sha256: $($_.Hash.ToLower())" }
+          "zip=$zip" | Out-File -Append -Path $env:GITHUB_OUTPUT -Encoding utf8
+          "apk=$apkOut" | Out-File -Append -Path $env:GITHUB_OUTPUT -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VirtualDesk-windows
+          path: |
+            ${{ steps.pack.outputs.zip }}
+            ${{ steps.pack.outputs.apk }}
+          retention-days: 14
+
+      - name: Create / update GitHub Release (only on tag)
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $zip = "${{ steps.pack.outputs.zip }}"
+          $apk = "${{ steps.pack.outputs.apk }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip $apk --clobber
+          } else {
+            gh release create $tag $zip $apk --title "VirtualDesk $tag" --generate-notes
+          }

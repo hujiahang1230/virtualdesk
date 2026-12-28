@@ -1,69 +1,51 @@
 # 第三方组件声明
 
-本项目内联了下列第三方代码。为便于审计与离线构建,相关源码直接放在仓库里,
-而不是构建时从网络安装。
+VirtualDesk 的 PC 端与 Android 端代码以 **MIT** 许可发布(见 [LICENSE](LICENSE))。
+下面是发行包中包含、或运行时使用的第三方组件。
 
 ---
 
-## qrcode-generator
+## FFmpeg(可选内置组件,LGPL 构建)
 
-- 文件:`src/lib/vendor/qrcode-generator.js`
-- 用途:在浏览器里生成平板接入用的二维码
-- 项目主页:<http://www.d-project.com/>
-- 说明:仓库内为上游源码,仅在文件末尾追加了一个 ES 模块 `export default` 导出
-  (上游是 UMD,在 Next 的 ESM 解析下取不到默认导出)。
+- **位置**:`ffmpeg\ffmpeg.exe` 与 `ffmpeg\av*.dll` 等(发布包里的 `ffmpeg\` 目录;如果删掉它,程序会改从 `VD_FFMPEG`、程序目录、数据目录、`PATH` 查找)
+- **来源**:[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) 的 `win64-lgpl-shared` 构建;上游 [ffmpeg.org](https://ffmpeg.org/)
+- **许可**:GNU Lesser General Public License v2.1 或更高版本(LGPL)。具体版本以 `ffmpeg\LICENSE` 文件为准。
+- **说明**:
+  - 我们只使用 **LGPL 构建**(不含 x264/x265 等 `--enable-gpl` 组件),因此不会把本项目拖入 GPL 约束。
+  - 程序把 `ffmpeg.exe` 当作**独立进程**调用(通过命令行/管道),没有链接它的库。
+  - 随包附带 FFmpeg 的许可证文件(`ffmpeg\LICENSE*` / `COPYING*`)与 `ffmpeg\SOURCE.txt`(下载地址、时间、zip SHA-256)。
+  - FFmpeg 源码:<https://git.ffmpeg.org/ffmpeg.git>;构建脚本:<https://github.com/BtbN/FFmpeg-Builds>。
+  - 用户可以自由替换 `ffmpeg\` 目录里的二进制。
+- **重新获取**:`node tools/fetch-ffmpeg.mjs`(下载 LGPL shared 构建并只保留 `ffmpeg.exe`、`*.dll` 与许可证)
 
-```
-QR Code Generator for JavaScript
+## Vortice.DXGI
 
-Copyright (c) 2009 Kazuhiko Arase
+- 用途:DXGI 输出枚举(把显示器映射到 `ddagrab` 的 output_idx)
+- 主页:<https://github.com/amerkoleci/Vortice.Windows>
+- 许可:MIT
+- 通过 NuGet 引入(`Vortice.DXGI` 3.8.3),随单文件 exe 一起发布。
 
-URL: http://www.d-project.com/
+## Microsoft .NET 运行时 / Windows Forms
 
-Licensed under the MIT license:
-  http://www.opensource.org/licenses/mit-license.php
+- 随自包含单文件发布打包(.NET 10,`win-x64`)
+- 许可:MIT
+- <https://github.com/dotnet/runtime>
 
-The word 'QR Code' is registered trademark of
-DENSO WAVE INCORPORATED
-  http://www.denso-wave.com/qrcode/faqpatent-e.html
-```
+## Android platform-tools(adb,随发布包内置)
 
-MIT License 全文:
+- **位置**:`platform-tools\adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`(发布包内置)
+- **来源**:Google Android SDK platform-tools 34.0.5(通过 `tools/fetch-android-toolchain.mjs` 下载)
+- **许可**:Android SDK 的 platform-tools 以 Apache License 2.0 发布(附带 `platform-tools\NOTICE.txt`)
+- 用途:安装 APK(`adb install`)、建立 `adb reverse` 隧道、拉起平板 App。
 
-```
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+## Virtual-Display-Driver(不随包分发,由用户安装)
 
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
+- 用途:创建 Windows 虚拟显示器,让桌面可以扩展
+- 主页:<https://github.com/VirtualDrivers/Virtual-Display-Driver>
+- 许可:MIT
+- 「虚拟显示向导」只是调用 `winget install --id VirtualDrivers.Virtual-Display-Driver -e`
+  或打开它的 GitHub 下载页;驱动二进制**不**包含在本项目中。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-```
+## Android 端
 
----
-
-## 运行期依赖
-
-其余第三方组件通过包管理器安装,许可证见各自 npm 包:
-
-| 组件 | 用途 |
-| --- | --- |
-| [Next.js](https://nextjs.org/) | Web 框架(App Router) |
-| [React](https://react.dev/) | UI |
-| [Tailwind CSS](https://tailwindcss.com/) | 样式 |
-| [Drizzle ORM](https://orm.drizzle.team/) | Web 版数据库访问 |
-| [postgres](https://github.com/porsager/postgres) | Web 版 PostgreSQL 驱动 |
-| [Microsoft.Data.Sqlite](https://learn.microsoft.com/dotnet/standard/data/sqlite/) | 免安装版的信令存储 |
-| [Microsoft.Web.WebView2](https://learn.microsoft.com/microsoft-edge/webview2/) | 仅用于早期的试做版本(现已移除) |
-
-内置 PostgreSQL / Node 运行时不随仓库分发,仅在本地打包时使用。
+纯 Java 实现,不依赖任何第三方库(只使用 Android SDK 的 `MediaCodec` / `SurfaceView`)。

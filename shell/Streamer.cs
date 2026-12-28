@@ -194,23 +194,67 @@ internal sealed class Streamer : IDisposable
     }
 
     /// <summary>
-    /// 定位 ffmpeg:程序目录 → VD_FFMPEG 环境变量 → PATH → 常见安装位置。
+    /// 定位 ffmpeg。顺序:VD_FFMPEG 环境变量 → 程序目录(含 ffmpeg\ 子目录,发布包内置)
+    /// → 数据目录(应用内下载的组件) → PATH → 开发机常见位置。
     /// </summary>
-    public static string? ResolveFfmpeg()
+    public static string? ResolveFfmpeg() => ResolveFfmpegDetailed(out _);
+
+    /// <summary>同 ResolveFfmpeg,额外返回来源说明(诊断用)</summary>
+    public static string? ResolveFfmpegDetailed(out string source)
     {
-        var local = Path.Combine(AppPaths.ExeDir, "ffmpeg.exe");
-        if (File.Exists(local)) return local;
+        source = "";
 
+        // 1) 显式指定优先
         var configured = Environment.GetEnvironmentVariable("VD_FFMPEG");
-        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured)) return configured;
+        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
+        {
+            source = "环境变量 VD_FFMPEG";
+            return configured;
+        }
 
+        // 2) 随发布包内置的 LGPL 构建(ffmpeg\ffmpeg.exe)
+        var localCandidates = new[]
+        {
+            Path.Combine(AppPaths.ExeDir, "ffmpeg", "ffmpeg.exe"),
+            Path.Combine(AppPaths.ExeDir, "ffmpeg", "bin", "ffmpeg.exe"),
+            Path.Combine(AppPaths.ExeDir, "ffmpeg.exe"),
+        };
+        foreach (var candidate in localCandidates)
+        {
+            if (File.Exists(candidate))
+            {
+                source = "程序目录内置组件";
+                return candidate;
+            }
+        }
+
+        // 3) 应用内下载的组件(数据目录\ffmpeg\ffmpeg.exe)
+        try
+        {
+            var downloaded = Path.Combine(AppPaths.ResolveDataDir(), "ffmpeg", "ffmpeg.exe");
+            if (File.Exists(downloaded))
+            {
+                source = "已下载的 FFmpeg 组件";
+                return downloaded;
+            }
+        }
+        catch
+        {
+            // 数据目录不可用时跳过
+        }
+
+        // 4) PATH
         foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
                  .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             try
             {
                 var candidate = Path.Combine(directory.Trim(), "ffmpeg.exe");
-                if (File.Exists(candidate)) return candidate;
+                if (File.Exists(candidate))
+                {
+                    source = "系统 PATH";
+                    return candidate;
+                }
             }
             catch
             {
@@ -218,13 +262,15 @@ internal sealed class Streamer : IDisposable
             }
         }
 
-        // 开发机上常见的第三方目录
+        // 5) 开发机上常见的第三方目录
         string[] known =
         [
             @"E:\Cpp_Libraries\FFmpeg\ffmpeg-7.1.1-full_build-shared\bin\ffmpeg.exe",
             @"C:\ffmpeg\bin\ffmpeg.exe",
         ];
-        return known.FirstOrDefault(File.Exists);
+        var dev = known.FirstOrDefault(File.Exists);
+        if (dev is not null) source = "开发机已知路径";
+        return dev;
     }
 
     /// <summary>平板在 USB 直连链路里就是网关地址,用它作为默认推流目标</summary>

@@ -100,7 +100,7 @@ internal static class DisplayInfo
     /// 而浏览器报告的是物理像素,两者一比就对不上,前端会误报"你共享错了屏"。
     ///
     /// GUI 路径下 ApplicationConfiguration.Initialize() 已经设过,这里再设一次返回 false,
-    /// 无害;但 --serve / --diagnose 路径不走 WinForms 初始化,必须靠这一句兜住。
+    /// 无害;但 --diagnose 路径不走 WinForms 初始化,必须靠这一句兜住。
     /// </summary>
     public static void EnsureDpiAwareness()
     {

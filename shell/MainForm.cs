@@ -6,15 +6,8 @@ namespace VirtualDesk.App;
 /// <summary>
 /// VirtualDesk · 控制面板
 ///
-/// 只服务一件事:把这块 Windows 虚拟显示器推到平板上的自研 App 里。
-///
-/// 为什么砍掉了浏览器那一套:
-///   早期版本用浏览器做屏幕采集 + WebRTC,需要用户开浏览器、点「开始共享」、
-///   在系统弹窗里选屏,平板端还要开浏览器扫码。那套流程每一步都要手动介入,
-///   而且平板一断线就得重来。现在改为 PC 端直接捕获并推流、平板端自研 App 解码,
-///   两边浏览器都不需要了 —— 所以面板上的地址、二维码、共享页全部删掉,
-///   只留与 Android 相关的状态和按钮。
-///
+/// 只服务一件事:把 Windows 的屏幕推到平板上的自研 App 里。
+/// 有虚拟显示器 → 扩展桌面;没有 → 自动退回镜像主屏模式。
 /// 平板端不需要任何操作:插上线,点「启动副屏」即可。
 /// </summary>
 internal sealed class MainForm : Form
@@ -114,52 +107,54 @@ internal sealed class MainForm : Form
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
-            Height = 76,
+            Height = 132,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            Padding = new Padding(20, 14, 20, 14),
+            WrapContents = true,
+            Padding = new Padding(16, 10, 16, 8),
             BackColor = Color.FromArgb(7, 11, 20),
         };
 
-        _startButton = MakeButton("▶ 启动副屏", Color.FromArgb(34, 211, 238), StartSecondScreen);
-        _stopButton = MakeButton("■ 停止", Color.FromArgb(45, 58, 84), StopSecondScreen);
+        _startButton = MakeButton("▶ 启动副屏", Color.FromArgb(34, 211, 238), StartSecondScreen, 132);
+        _stopButton = MakeButton("■ 停止", Color.FromArgb(45, 58, 84), StopSecondScreen, 100);
         _stopButton.Enabled = false;
-        _fillButton = MakeButton("显示:铺满", Color.FromArgb(45, 58, 84), ToggleFill);
+        _fillButton = MakeButton("显示:铺满", Color.FromArgb(45, 58, 84), ToggleFill, 132);
 
         buttons.Controls.Add(_startButton);
         buttons.Controls.Add(_stopButton);
         buttons.Controls.Add(_fillButton);
-        buttons.Controls.Add(MakeButton("重装 App", Color.FromArgb(30, 41, 59), () => StartSecondScreen(true)));
-        buttons.Controls.Add(MakeButton("📂 数据", Color.FromArgb(30, 41, 59), OpenDataDir));
+        buttons.Controls.Add(MakeButton("重装 App", Color.FromArgb(30, 41, 59), () => StartSecondScreen(true), 112));
+        buttons.Controls.Add(MakeButton("🩺 诊断", Color.FromArgb(45, 58, 84), OpenDiagnostics, 100));
+        buttons.Controls.Add(MakeButton("🧭 虚拟显示向导", Color.FromArgb(45, 58, 84), OpenWizard, 158));
+        buttons.Controls.Add(MakeButton("📂 数据", Color.FromArgb(30, 41, 59), OpenDataDir, 100));
         Controls.Add(buttons);
 
         var body = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(7, 11, 20) };
 
         _headline.Location = new Point(24, 18);
         _headline.Size = new Size(650, 38);
-        _detail.Location = new Point(24, 60);
-        _detail.Size = new Size(650, 44);
+        _detail.Location = new Point(24, 58);
+        _detail.Size = new Size(650, 58);
 
         var caption = new Label
         {
             AutoSize = true,
-            Location = new Point(24, 112),
+            Location = new Point(24, 120),
             Text = "运行状态",
             Font = new Font("Microsoft YaHei UI", 8.5F),
             ForeColor = Color.FromArgb(100, 116, 139),
         };
 
-        _deviceLine.Location = new Point(24, 134);
+        _deviceLine.Location = new Point(24, 142);
         _deviceLine.Size = new Size(650, 22);
-        _displayLine.Location = new Point(24, 160);
+        _displayLine.Location = new Point(24, 168);
         _displayLine.Size = new Size(650, 22);
-        _streamLine.Location = new Point(24, 186);
+        _streamLine.Location = new Point(24, 194);
         _streamLine.Size = new Size(650, 22);
 
         var hint = new Label
         {
             AutoSize = false,
-            Location = new Point(24, 226),
+            Location = new Point(24, 234),
             Size = new Size(650, 150),
             Font = new Font("Microsoft YaHei UI", 8.5F),
             ForeColor = Color.FromArgb(100, 116, 139),
@@ -186,18 +181,18 @@ internal sealed class MainForm : Form
         body.BringToFront();
     }
 
-    private static Button MakeButton(string text, Color backColor, Action onClick)
+    private static Button MakeButton(string text, Color backColor, Action onClick, int width = 128)
     {
         var button = new Button
         {
             Text = text,
             AutoSize = false,
-            Width = 148,
-            Height = 44,
+            Width = width,
+            Height = 42,
             FlatStyle = FlatStyle.Flat,
             BackColor = backColor,
             ForeColor = Color.FromArgb(4, 18, 26),
-            Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold),
+            Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold),
             Margin = new Padding(0, 0, 10, 0),
         };
         button.FlatAppearance.BorderSize = 0;
@@ -219,7 +214,7 @@ internal sealed class MainForm : Form
             _apk ??= Program.ResolveApkPath();
 
             var device = _adb is null ? ("找不到 adb.exe", false) : DescribeDevice(_adb);
-            var canStart = device.Item2 && virtualDisplay is not null && _apk is not null && !_starting;
+            var canStart = device.Item2 && _apk is not null && displays.Count > 0 && !_starting;
 
             if (_starting)
             {
@@ -231,10 +226,11 @@ internal sealed class MainForm : Form
             {
                 if (_server.IsClientConnected)
                 {
-                    _headline.Text = "副屏已连接 · 正在传输";
+                    _headline.Text = _server.IsMirror ? "已连接 · 正在镜像主屏" : "副屏已连接 · 正在传输";
                     _headline.ForeColor = Color.FromArgb(74, 222, 128);
-                    _detail.Text = $"平板正在显示扩展桌面({_server.CaptureWidth}×{_server.CaptureHeight}, " +
-                                   $"{DefaultFps}fps, {DefaultBitrate})。";
+                    _detail.Text = _server.IsMirror
+                        ? $"平板正在显示主屏镜像({_server.CaptureWidth}×{_server.CaptureHeight}, {DefaultFps}fps, {DefaultBitrate})。"
+                        : $"平板正在显示扩展桌面({_server.CaptureWidth}×{_server.CaptureHeight}, {DefaultFps}fps, {DefaultBitrate})。";
                 }
                 else
                 {
@@ -243,23 +239,24 @@ internal sealed class MainForm : Form
                     _detail.Text = "推流服务已就绪,正在等待平板上的 App 接入。";
                 }
             }
-            else if (device.Item2 && virtualDisplay is null)
-            {
-                _headline.Text = "缺少虚拟显示器";
-                _headline.ForeColor = Color.FromArgb(250, 204, 21);
-                _detail.Text = "请启用虚拟显示驱动:设备管理器 → 显示适配器 → Virtual Display Driver → 启用设备。";
-            }
-            else if (device.Item2)
-            {
-                _headline.Text = "准备就绪";
-                _headline.ForeColor = Color.FromArgb(34, 211, 238);
-                _detail.Text = "点「启动副屏」,平板会自动打开并显示画面。";
-            }
-            else
+            else if (!device.Item2)
             {
                 _headline.Text = "等待平板连接";
                 _headline.ForeColor = Color.FromArgb(250, 204, 21);
-                _detail.Text = device.Item1;
+                _detail.Text = device.Item1 + "  —— 点「🩺 诊断」查看详细原因";
+            }
+            else if (virtualDisplay is null)
+            {
+                _headline.Text = "准备就绪 · 镜像主屏模式";
+                _headline.ForeColor = Color.FromArgb(250, 204, 21);
+                _detail.Text = "未检测到虚拟显示器,将以镜像主屏方式运行(看得到主屏,但不是扩展桌面)。" +
+                               "点「虚拟显示向导」安装驱动后即可扩展成第二块屏。";
+            }
+            else
+            {
+                _headline.Text = "准备就绪";
+                _headline.ForeColor = Color.FromArgb(34, 211, 238);
+                _detail.Text = "点「启动副屏」,平板会自动打开并显示扩展桌面。";
             }
 
             _deviceLine.Text = "平板    " + device.Item1;
@@ -267,7 +264,7 @@ internal sealed class MainForm : Form
 
             if (virtualDisplay is null)
             {
-                _displayLine.Text = "虚拟屏  未检测到";
+                _displayLine.Text = "虚拟屏  未检测到(将镜像主屏)";
                 _displayLine.ForeColor = Color.FromArgb(250, 204, 21);
             }
             else
@@ -282,7 +279,7 @@ internal sealed class MainForm : Form
             var port = _server?.Port ?? DefaultPort;
             _streamLine.Text = _server is null
                 ? $"推流    未启动(端口 {port})"
-                : $"推流    监听中 · 编码 {_server.Encoder} · 端口 {port}";
+                : $"推流    监听中 · {(_server.IsMirror ? "镜像主屏" : "扩展桌面")} · 编码 {_server.Encoder} · 端口 {port}";
             _streamLine.ForeColor = _server is null ? Color.FromArgb(148, 163, 184) : Color.FromArgb(74, 222, 128);
 
             _startButton.Enabled = canStart;
@@ -304,7 +301,6 @@ internal sealed class MainForm : Form
             Log.Warn("刷新状态失败:" + ex.Message);
         }
     }
-
     /// <summary>返回 (状态描述, 是否可用)</summary>
     private static (string, bool) DescribeDevice(string adb)
     {
@@ -334,38 +330,46 @@ internal sealed class MainForm : Form
         {
             string? error = null;
             AppStreamServer? server = null;
+            var step = "① 检查运行环境";
 
             try
             {
-                var adb = _adb ?? throw new InvalidOperationException("找不到 adb.exe");
+                var adb = _adb ?? throw new InvalidOperationException("找不到 adb.exe(点「🩺 诊断」查看修复建议)");
                 var apk = _apk ?? throw new InvalidOperationException("找不到平板端 APK");
 
+                step = "② 连接平板";
                 var (serial, message) = Adb.FindDevice(adb);
                 if (serial is null) throw new InvalidOperationException(message);
 
+                step = "③ 建立端口隧道";
                 if (!Adb.Reverse(adb, DefaultPort))
                 {
                     throw new InvalidOperationException("adb reverse 失败,无法建立端口隧道");
                 }
 
+                step = "④ 安装平板端 App";
                 var install = Adb.InstallIfNeeded(adb, apk, _dataDir, Adb.ReadEmbeddedApkVersion(), forceReinstall);
                 if (!install.Ready) throw new InvalidOperationException(install.Message);
                 Log.Info("App 安装状态:" + install.Message);
 
                 // 先把推流服务起来,App 一启动就能连上
+                step = "⑤ 启动推流服务";
                 server = new AppStreamServer(DefaultPort, DefaultFps, DefaultBitrate);
                 server.Start();
 
+                step = "⑥ 启动平板 App";
                 if (!Adb.StartApp(adb, DefaultPort, _fill, DefaultFps))
                 {
-                    throw new InvalidOperationException("启动平板 App 失败");
+                    throw new InvalidOperationException("am start 没有成功");
                 }
+
+                step = "⑦ 保持屏幕常亮";
                 Adb.StayAwake(adb);
             }
             catch (Exception ex)
             {
-                error = ex.Message;
-                Log.Warn("启动副屏失败:" + ex.Message);
+                error = $"步骤「{step}」失败:\n{ex.Message}";
+                Log.Warn($"启动副屏失败 ({step}):{ex.Message}");
                 server?.Dispose();
                 server = null;
             }
@@ -376,10 +380,21 @@ internal sealed class MainForm : Form
                 _server = server;
                 _lastError = error;
                 RefreshStatus();
+                if (error is not null)
+                {
+                    try
+                    {
+                        MessageBox.Show(this, error + "\n\n可以点「🩺 诊断」查看详细检查结果。",
+                            "VirtualDesk · 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    catch
+                    {
+                        // 没有交互桌面时忽略
+                    }
+                }
             });
         });
     }
-
     private void StopSecondScreen()
     {
         var server = _server;
@@ -430,6 +445,19 @@ internal sealed class MainForm : Form
                 }
             });
         }
+    }
+
+    private void OpenDiagnostics()
+    {
+        using var form = new DiagnosticsForm();
+        form.ShowDialog(this);
+    }
+
+    private void OpenWizard()
+    {
+        using var form = new SetupWizardForm();
+        form.ShowDialog(this);
+        RefreshStatus();
     }
 
     private void OpenDataDir()
